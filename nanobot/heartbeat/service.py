@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Coroutine
 
@@ -35,6 +36,28 @@ _HEARTBEAT_TOOL = [
         },
     }
 ]
+
+
+_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_COMPLETED_RE = re.compile(r"^#{1,6}\s*completed\b", re.IGNORECASE | re.MULTILINE)
+
+
+def has_active_tasks(content: str) -> bool:
+    """Return True if HEARTBEAT.md holds anything beyond headings, comments and
+    the "Completed" section.
+
+    Lets the heartbeat skip the LLM call entirely when there is nothing to
+    decide, which matters on a small CPU-only machine running a local model.
+    """
+    text = _COMMENT_RE.sub("", content)
+    match = _COMPLETED_RE.search(text)
+    if match:
+        text = text[: match.start()]
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return True
+    return False
 
 
 class HeartbeatService:
@@ -142,6 +165,9 @@ class HeartbeatService:
         content = self._read_heartbeat_file()
         if not content:
             logger.debug("Heartbeat: HEARTBEAT.md missing or empty")
+            return
+        if not has_active_tasks(content):
+            logger.debug("Heartbeat: no active tasks in HEARTBEAT.md, skipping LLM call")
             return
 
         logger.info("Heartbeat: checking for tasks...")
