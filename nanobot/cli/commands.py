@@ -495,6 +495,14 @@ def gateway(
             return  # No external channel available to deliver to
         await bus.publish_outbound(OutboundMessage(channel=channel, chat_id=chat_id, content=response))
 
+    async def on_heartbeat_alert(message: str) -> None:
+        """Deliver a deterministic-check alert (no LLM involved)."""
+        from nanobot.bus.events import OutboundMessage
+        channel, chat_id = _pick_heartbeat_target()
+        if channel == "cli":
+            return
+        await bus.publish_outbound(OutboundMessage(channel=channel, chat_id=chat_id, content=message))
+
     hb_cfg = config.gateway.heartbeat
     if hb_cfg.model:
         hb_provider = _make_provider(config, model=hb_cfg.model)
@@ -510,6 +518,10 @@ def gateway(
         on_notify=on_heartbeat_notify,
         interval_s=hb_cfg.interval_s,
         enabled=hb_cfg.enabled,
+        checks=hb_cfg.checks,
+        check_interval_s=hb_cfg.check_interval_s,
+        on_alert=on_heartbeat_alert,
+        on_tick=health.mark_heartbeat_tick,
     )
     
     if channels.enabled_channels:

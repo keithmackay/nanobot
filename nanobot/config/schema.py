@@ -346,12 +346,31 @@ class TasksConfig(Base):
     poll_interval_s: int = 60         # Default status update interval; 0 = ACK + final result only
     db_path: str = "~/.nanobot/tasks/tasks.db"  # SQLite task store path
     model: str = ""                   # Default model override for tasks (empty = use main agent model)
+class HeartbeatCheckConfig(Base):
+    """One deterministic (no-LLM) heartbeat check. See nanobot/heartbeat/checks.py."""
+
+    name: str
+    type: str  # "disk_free" | "port" | "http" | "command"
+    path: str = "/"          # disk_free
+    min_gb: float = 10.0     # disk_free
+    host: str = "127.0.0.1"  # port
+    port: int = 0            # port
+    url: str = ""            # http
+    contains: str = ""       # http: required substring in the response body
+    command: list[str] = Field(default_factory=list)  # command: argv, run without a shell
+    timeout_s: float = 5.0
+    fail_threshold: int = 2  # consecutive failures before the first alert
+    renotify_s: int = 6 * 3600  # re-alert interval while still failing (0 = never)
+
+
 class HeartbeatConfig(Base):
     """Heartbeat service configuration."""
 
     enabled: bool = True
     interval_s: int = 30 * 60  # 30 minutes
     model: str = ""  # Override model for heartbeat decision phase (empty = use main agent model)
+    check_interval_s: int = 5 * 60  # how often the deterministic checks run
+    checks: list[HeartbeatCheckConfig] = Field(default_factory=list)
 
 
 class SnugbanConfig(Base):

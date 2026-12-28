@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, Callable, Coroutine
 
 from loguru import logger
 
+from nanobot.heartbeat.checks import CheckTracker, run_checks
+
 if TYPE_CHECKING:
     from nanobot.providers.base import LLMProvider
 
@@ -82,6 +84,10 @@ class HeartbeatService:
         on_notify: Callable[[str], Coroutine[Any, Any, None]] | None = None,
         interval_s: int = 30 * 60,
         enabled: bool = True,
+        checks: list[Any] | None = None,
+        check_interval_s: int = 5 * 60,
+        on_alert: Callable[[str], Coroutine[Any, Any, None]] | None = None,
+        on_tick: Callable[[], None] | None = None,
     ):
         self.workspace = workspace
         self.provider = provider
@@ -90,8 +96,14 @@ class HeartbeatService:
         self.on_notify = on_notify
         self.interval_s = interval_s
         self.enabled = enabled
+        self.checks = list(checks or [])
+        self.check_interval_s = check_interval_s
+        self.on_alert = on_alert
+        self.on_tick = on_tick
+        self._tracker = CheckTracker(self.checks)
         self._running = False
         self._task: asyncio.Task | None = None
+        self._check_task: asyncio.Task | None = None
 
     @property
     def heartbeat_file(self) -> Path:
@@ -139,7 +151,12 @@ class HeartbeatService:
 
         self._running = True
         self._task = asyncio.create_task(self._run_loop())
-        logger.info("Heartbeat started (every {}s)", self.interval_s)
+        if self.checks:
+            self._check_task = asyncio.create_task(self._check_loop())
+        logger.info(
+            "Heartbeat started (every {}s, {} deterministic checks every {}s)",
+            self.interval_s, len(self.checks), self.check_interval_s,
+        )
 
     def stop(self) -> None:
         """Stop the heartbeat service."""
@@ -147,6 +164,33 @@ class HeartbeatService:
         if self._task:
             self._task.cancel()
             self._task = None
+        if self._check_task:
+            self._check_task.cancel()
+            self._check_task = None
+
+    async def _check_loop(self) -> None:
+        """Run deterministic checks on their own, shorter interval (no LLM)."""
+        while self._running:
+            try:
+                await self.run_checks_once()
+                await asyncio.sleep(self.check_interval_s)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error("Heartbeat check loop error: {}", e)
+                await asyncio.sleep(self.check_interval_s)
+
+    async def run_checks_once(self) -> list[str]:
+        """Run all checks once and deliver any resulting alerts. Returns the alert messages."""
+        results = await run_checks(self.checks)
+        for r in results:
+            logger.debug("Heartbeat check {}: {} ({})", r.name, "ok" if r.ok else "FAIL", r.message)
+        messages = self._tracker.evaluate(results)
+        for m in messages:
+            logger.warning("Heartbeat alert: {}", m)
+            if self.on_alert:
+                await self.on_alert(m)
+        return messages
 
     async def _run_loop(self) -> None:
         """Main heartbeat loop."""
@@ -162,6 +206,8 @@ class HeartbeatService:
 
     async def _tick(self) -> None:
         """Execute a single heartbeat tick."""
+        if self.on_tick:
+            self.on_tick()
         content = self._read_heartbeat_file()
         if not content:
             logger.debug("Heartbeat: HEARTBEAT.md missing or empty")
