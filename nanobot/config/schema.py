@@ -294,7 +294,9 @@ class ChromaMemConfig(Base):
     """ChromaDB semantic memory configuration."""
 
     enabled: bool = True
-    ollama_url: str = "http://192.168.86.21:11434"
+    # Local Ollama reproduces the stored vectors exactly; a remote host may be set here
+    # (local Ollama is always used as backup). See ChromaMemClient docstring.
+    ollama_url: str = "http://127.0.0.1:11434"
     chroma_data_dir: str = "~/.claude-mem/vector-db"
     project: str = "nanobot"
     top_k: int = 5
